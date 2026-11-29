@@ -8,7 +8,6 @@ import { readFile, writeFile } from 'node:fs/promises';
 const SOGLIA_M = 1.0;     // avvisa se di giorno l'onda arriva almeno a tanti metri
 const ORE_MIN = 2;        // ...per almeno tante ore
 const AUMENTO_M = 0.5;    // riavvisa lo stesso giorno solo se l'onda cresce di almeno tanto
-const ORE_GIORNO = [8, 17]; // conta solo le ore di luce (dalle 8 alle 17)
 const SITO = 'https://santozoppo.github.io/neve-mare/mare.html';
 // -----------------------------------------
 
@@ -33,6 +32,19 @@ const adesso = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Rome' }).s
 const GIORNI = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
 const giorno = d => { const x = new Date(d + 'T12:00:00Z'); return `${GIORNI[x.getUTCDay()]} ${x.getUTCDate()}/${x.getUTCMonth() + 1}`; };
 
+// Alba e tramonto (ora italiana, in ore decimali) calcolati per il giorno e il posto.
+// Un'ora conta solo se c'è luce dall'inizio alla fine (un quarto d'ora di tolleranza).
+function sole(d, lat, lon) {
+  const t = new Date(d + 'T12:00:00Z'), n = (t - Date.UTC(t.getUTCFullYear(), 0, 0)) / 864e5;
+  const g = 2 * Math.PI / 365 * (n - 1), rad = Math.PI / 180;
+  const eqt = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+  const dec = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+  const H = Math.acos(Math.cos(90.833 * rad) / (Math.cos(lat * rad) * Math.cos(dec)) - Math.tan(lat * rad) * Math.tan(dec)) / rad;
+  const fuso = +new Date(d + 'T12:00:00Z').toLocaleString('en-GB', { timeZone: 'Europe/Rome', hour: '2-digit', hour12: false }) - 12;
+  const mezzodi = 12 - lon / 15 - eqt / 60 + fuso;
+  return [mezzodi - H / 15, mezzodi + H / 15];
+}
+
 async function onde(s) {
   const url = 'https://marine-api.open-meteo.com/v1/marine?' + new URLSearchParams({
     latitude: s.lat, longitude: s.lon, timezone: 'Europe/Rome', forecast_days: '7',
@@ -43,7 +55,8 @@ async function onde(s) {
   const h = (await r.json()).hourly, giorni = {};
   h.time.forEach((t, i) => {
     const d = t.slice(0, 10), ora = +t.slice(11, 13);
-    if (t.slice(0, 13) < adesso || ora < ORE_GIORNO[0] || ora > ORE_GIORNO[1]) return;
+    const [alba, tramonto] = sole(d, s.lat, s.lon);
+    if (t.slice(0, 13) < adesso || ora < alba - 0.25 || ora + 1 > tramonto + 0.25) return;
     const v = med(MODS.map(m => h['wave_height_' + m]?.[i])), p = med(MODS.map(m => h['wave_period_' + m]?.[i]));
     if (v == null) return;
     const g = giorni[d] ||= { max: 0, ore: 0 };
@@ -80,7 +93,7 @@ if (!blocchi.length) console.log('Nessuna novità da mandare.');
 else {
   const testo = (prova ? '🔔 <b>PROVA MARE · il bot funziona!</b>\nOnde buone nei prossimi 3 giorni:' : '🌊 <b>ONDE IN ARRIVO</b>') + '\n\n'
     + blocchi.join('\n\n')
-    + `\n\n<i>Onda di giorno (8-17), valore di mezzo di 4 modelli</i>\n👉 <a href="${SITO}">${SITO.replace(/^https:\/\//, '')}</a>`;
+    + `\n\n<i>Solo ore con luce (alba-tramonto), valore di mezzo di 4 modelli</i>\n👉 <a href="${SITO}">${SITO.replace(/^https:\/\//, '')}</a>`;
   const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
