@@ -8,7 +8,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 // ---- Impostazioni facili da cambiare ----
 const SOGLIA_CM = 5;      // avvisa se in un giorno ICON prevede almeno tanti cm
 const AUMENTO_CM = 5;     // riavvisa lo stesso giorno solo se la neve aumenta di almeno tanti cm
-const SITO = 'https://santozoppo.github.io/neve-alpi-liguri/';
+const SITO = 'https://santozoppo.github.io/neve-mare/neve-alpi-liguri/';
 // -----------------------------------------
 
 // Stesso ordine di PLACES in aggiorna.mjs / index.html
@@ -46,31 +46,38 @@ let stato = {};
 try { stato = JSON.parse(await readFile(FILE, 'utf8')); } catch { /* prima volta */ }
 for (const k of Object.keys(stato)) if (k.split('|')[1] < oggi) delete stato[k]; // giorni passati
 
-const nuove = [], tolte = [];
+// Righe del messaggio, divise per località
+const perPosto = NOMI.map(() => []);
 neve.forEach((tot, i) => {
   for (const [d, cm0] of Object.entries(tot)) {
     const cm = Math.round(cm0), k = `${i}|${d}`, prima = stato[k];
     if (cm >= SOGLIA_CM && (prima == null || cm >= prima + AUMENTO_CM)) {
-      nuove.push(`❄️ <b>${NOMI[i]}</b>: ${giorno(d)} circa <b>${cm} cm</b>` + (prima != null ? ` (prima ${prima} cm)` : ''));
+      perPosto[i].push(`   ▸ ${giorno(d)} · circa <b>${cm} cm</b>` + (prima != null ? ` <i>(prima ${prima})</i>` : ''));
       stato[k] = cm;
     } else if (prima != null && cm < 1) {
-      tolte.push(`➖ <b>${NOMI[i]}</b>: ${giorno(d)} ora quasi niente (prima ${prima} cm)`);
+      perPosto[i].push(`   ▸ ${giorno(d)} · <s>${prima} cm</s> ora quasi niente`);
       delete stato[k];
     }
   }
 });
+if (prova) neve.forEach((tot, i) => {
+  perPosto[i] = Object.entries(tot).slice(0, 3).filter(([, v]) => Math.round(v) >= 1).map(([d, v]) => `   ▸ ${giorno(d)} · <b>${Math.round(v)} cm</b>`);
+});
 
-let righe = [...nuove, ...tolte];
-if (prova) {
-  const tutte = neve.map((tot, i) => `${NOMI[i]}: ` + (Object.entries(tot).filter(([, v]) => v >= 0.5).map(([d, v]) => `${giorno(d)} ${Math.round(v)} cm`).join(', ') || 'niente'));
-  righe = ['🔔 Messaggio di prova: il bot funziona!', '', 'Neve prevista da ICON nei prossimi giorni:', ...tutte, ...(righe.length ? ['', ...righe] : [])];
-} else if (!righe.length) { console.log('Nessuna novità da mandare.'); }
-
-if (righe.length) {
-  const testo = (prova ? '' : '🏔️ <b>Novità neve (ICON)</b>\n\n') + righe.join('\n') + `\n\n<a href="${SITO}">Apri il sito</a>`;
+const blocchi = perPosto.map((r, i) => r.length ? `🏔 <b>${NOMI[i]}</b>\n${r.join('\n')}` : '').filter(Boolean);
+if (prova && !blocchi.length) blocchi.push('Nessuna neve prevista nei prossimi 3 giorni.');
+if (!blocchi.length) console.log('Nessuna novità da mandare.');
+else {
+  const ora = new Date(dati.aggiornato || Date.now()).toLocaleTimeString('it-IT', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit' });
+  const testo = (prova ? '🔔 <b>PROVA · il bot funziona!</b>\nNeve prevista nei prossimi 3 giorni:' : '❄️ <b>NEVE IN ARRIVO</b>') + '\n\n'
+    + blocchi.join('\n\n')
+    + `\n\n<i>Previsione ICON · aggiornata alle ${ora}</i>\n👉 <a href="${SITO}">${SITO.replace(/^https:\/\//, '').replace(/\/$/, '')}</a>`;
   const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chat, text: testo, parse_mode: 'HTML', disable_web_page_preview: true }),
+    body: JSON.stringify({
+      chat_id: chat, text: testo, parse_mode: 'HTML', disable_web_page_preview: true,
+      reply_markup: { inline_keyboard: [[{ text: '🌨 Apri le previsioni neve', url: SITO }]] },
+    }),
   });
   if (!r.ok) { console.error('Telegram ha risposto', r.status, await r.text()); process.exit(1); }
   console.log('Messaggio mandato:\n' + testo);

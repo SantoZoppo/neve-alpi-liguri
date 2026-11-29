@@ -57,32 +57,36 @@ let stato = {};
 try { stato = JSON.parse(await readFile(FILE, 'utf8')); } catch { /* prima volta */ }
 for (const k of Object.keys(stato)) if (k.split('|')[1] < oggi) delete stato[k];
 
-const nuove = [], tolte = [], riassunto = [];
-for (const s of SPOTS) {
+const perSpot = SPOTS.map(() => []);
+for (const [n, s] of SPOTS.entries()) {
   let giorni;
   try { giorni = await onde(s); } catch (e) { console.warn('Onde non disponibili per', s.n, e.message); continue; }
-  riassunto.push(`${s.n}: ` + (Object.entries(giorni).slice(0, 3).map(([d, g]) => `${giorno(d)} ${nf(g.max)} m`).join(', ') || 'nessun dato'));
+  if (prova) perSpot[n] = Object.entries(giorni).slice(0, 3).filter(([, g]) => g.max >= SOGLIA_M).map(([d, g]) => `   ▸ ${giorno(d)} · fino a <b>${nf(g.max)} m</b>`);
   for (const [d, g] of Object.entries(giorni)) {
     const k = `${s.id}|${d}`, prima = stato[k], m = Math.round(g.max * 10) / 10;
     if (g.ore >= ORE_MIN && (prima == null || m >= prima + AUMENTO_M)) {
-      nuove.push(`🌊 <b>${s.n}</b>: ${giorno(d)} fino a <b>${nf(m)} m</b>` + (g.per ? `, periodo ${Math.round(g.per)} s` : '') + `, verso le ${g.ora}` + (prima != null ? ` (prima ${nf(prima)} m)` : ''));
+      if (!prova) perSpot[n].push(`   ▸ ${giorno(d)} · fino a <b>${nf(m)} m</b>` + (g.per ? ` · ${Math.round(g.per)} s` : '') + ` · verso le ${g.ora}` + (prima != null ? ` <i>(prima ${nf(prima)})</i>` : ''));
       stato[k] = m;
     } else if (prima != null && g.ore === 0 && m < SOGLIA_M - 0.3) {
-      tolte.push(`➖ <b>${s.n}</b>: ${giorno(d)} ora solo ${nf(m)} m (prima ${nf(prima)} m)`);
+      if (!prova) perSpot[n].push(`   ▸ ${giorno(d)} · <s>${nf(prima)} m</s> ora solo ${nf(m)} m`);
       delete stato[k];
     }
   }
 }
 
-let righe = [...nuove, ...tolte];
-if (prova) righe = ['🔔 Prova mare: il bot funziona!', '', 'Onda più alta di giorno, prossimi 3 giorni:', ...riassunto, ...(righe.length ? ['', ...righe] : [])];
-else if (!righe.length) console.log('Nessuna novità da mandare.');
-
-if (righe.length) {
-  const testo = (prova ? '' : '🏄 <b>Novità mare</b>\n\n') + righe.join('\n') + `\n\n<a href="${SITO}">Apri il sito mare</a>`;
+const blocchi = perSpot.map((r, i) => r.length ? `🏄 <b>${SPOTS[i].n}</b>\n${r.join('\n')}` : '').filter(Boolean);
+if (prova && !blocchi.length) blocchi.push(`Nessuna onda sopra ${nf(SOGLIA_M)} m nei prossimi 3 giorni.`);
+if (!blocchi.length) console.log('Nessuna novità da mandare.');
+else {
+  const testo = (prova ? '🔔 <b>PROVA MARE · il bot funziona!</b>\nOnde buone nei prossimi 3 giorni:' : '🌊 <b>ONDE IN ARRIVO</b>') + '\n\n'
+    + blocchi.join('\n\n')
+    + `\n\n<i>Onda di giorno (8-17), valore di mezzo di 4 modelli</i>\n👉 <a href="${SITO}">${SITO.replace(/^https:\/\//, '')}</a>`;
   const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chat, text: testo, parse_mode: 'HTML', disable_web_page_preview: true }),
+    body: JSON.stringify({
+      chat_id: chat, text: testo, parse_mode: 'HTML', disable_web_page_preview: true,
+      reply_markup: { inline_keyboard: [[{ text: '🌊 Apri le previsioni mare', url: SITO }]] },
+    }),
   });
   if (!r.ok) { console.error('Telegram ha risposto', r.status, await r.text()); process.exit(1); }
   console.log('Messaggio mandato:\n' + testo);
